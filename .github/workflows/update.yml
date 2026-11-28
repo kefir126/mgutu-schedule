@@ -2,9 +2,9 @@ name: Sync MGUTU Schedule
 
 on:
   schedule:
-    # Запуск каждый день в 03:00 по UTC (06:00 по МСК)
-    - cron: '0 6,10,15 * * *'
-  workflow_dispatch: # Позволяет запускать вручную кнопкой
+    # Каждые 30 минут с 04:00 до 18:30 UTC (это 07:00 - 21:30 по МСК)
+    - cron: '*/30 4-18 * * *'
+  workflow_dispatch:
 
 jobs:
   build:
@@ -22,17 +22,19 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install requests
+        run: pip install requests icalendar google-api-python-client google-auth
 
       - name: Run script
         env:
           MGUTU_LOGIN: ${{ secrets.MGUTU_LOGIN }}
           MGUTU_PASSWORD: ${{ secrets.MGUTU_PASSWORD }}
+          GOOGLE_CALENDAR_ID: ${{ secrets.GOOGLE_CALENDAR_ID }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
         run: python sync.py
 
       - name: Commit and push schedule
         run: |
           git config --global user.name "GitHub Action Bot"
           git config --global user.email "action@github.com"
-          git add *.ics
+          git add schedule.ics
           git diff --staged --quiet || (git commit -m "Auto-update schedule [skip ci]" && git push)
