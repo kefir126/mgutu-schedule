@@ -20,15 +20,15 @@ STUDENT_ID = "49172"
 def get_color_id(summary: str) -> str:
     s = summary.strip().lower()
     if re.match(r"^(лек|лекция)\b", s):
-        return "10"  # Зеленый
+        return "2"  # Зеленый
     elif re.match(r"^(лаб|лабораторная)\b", s):
-        return "3"   # Фиолетовый
+        return "1"   # Фиолетовый
     elif re.match(r"^(пр|практ|практика)\b", s):
-        return "6"   # Оранжевый
+        return "5"   # Оранжевый
     elif re.match(r"^(зач|зачет|зачёт|диф\.?\s*зач)\b", s):
-        return "9"   # Синий
+        return "7"   # Синий
     elif re.match(r"^(экз|экзамен)\b", s):
-        return "11"  # Красный
+        return "4"  # Красный
     return "8"       # Серый (прочее)
 
 def format_dt(dt_val):
