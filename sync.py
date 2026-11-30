@@ -22,10 +22,10 @@ def get_color_id(summary: str) -> str:
     if re.match(r"^(лек|лекция)\b", s):
         return "2"  # Зеленый
     elif re.match(r"^(лаб|лабораторная)\b", s):
-        return "1"   # Фиолетовый
+        return "3"   # Фиолетовый
     elif re.match(r"^(пр|практ|практика)\b", s):
         return "5"   # Оранжевый
-    elif re.match(r"^(зач|зачет|зачёт|диф\.?\s*зач)\b", s):
+    elif re.match(r"^(зач|зчо|зч\.?\s*o|зачет|зачёт|диф\.?\s*зач)\b", s):
         return "7"   # Синий
     elif re.match(r"^(экз|экзамен)\b", s):
         return "4"  # Красный
