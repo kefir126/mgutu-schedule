@@ -14,22 +14,19 @@ CALENDAR_ID = os.environ.get("GOOGLE_CALENDAR_ID")
 GOOGLE_CREDS_JSON = os.environ.get("GOOGLE_CREDENTIALS")
 STUDENT_ID = "49172"
 
-# Цвета Google Календаря (colorId):
-# 10 = Зеленый (Basil), 3 = Фиолетовый (Grape), 6 = Оранжевый (Tangerine),
-# 9 = Синий (Blueberry), 11 = Красный (Tomato), 8 = Серый (Graphite)
 def get_color_id(summary: str) -> str:
     s = summary.strip().lower()
     if re.match(r"^(лек|лекция)\b", s):
-        return "2"  # Зеленый
+        return "2"   # Мятный
     elif re.match(r"^(лаб|лабораторная)\b", s):
-        return "3"   # Фиолетовый
+        return "3"   # Настоящий фиолетовый
     elif re.match(r"^(пр|практ|практика)\b", s):
-        return "5"   # Оранжевый
-    elif re.match(r"^(зач|зчо|зч\.?\s*o|зачет|зачёт|диф\.?\s*зач)\b", s):
-        return "7"   # Синий
+        return "5"   # Желтый
+    elif re.match(r"^(зач|зчо|зч\.?\s*о|зачет|зачёт|диф\.?\s*зач)\b", s):
+        return "7"   # Голубой
     elif re.match(r"^(экз|экзамен)\b", s):
-        return "4"  # Красный
-    return "8"       # Серый (прочее)
+        return "4"   # Коралловый (или "11" для ярко-красного)
+    return "8"       # Серый
 
 def format_dt(dt_val):
     if isinstance(dt_val, datetime.datetime):
@@ -63,67 +60,79 @@ headers["Authorization"] = f"Bearer {access_token}"
 session.cookies.set("accessToken", access_token)
 session.cookies.set("token", access_token)
 
-# 2. Скачивание расписания
-print("Скачиваем расписание...")
-cal_resp = session.get(f"https://dec.mgutm.ru/api/Rasp?idStudent={STUDENT_ID}&iCal=true", headers=headers)
-if "BEGIN:VCALENDAR" not in cal_resp.text:
-    print("Ошибка получения ICS:", cal_resp.text[:200])
+# 2. Скачивание расписания на 2.5 месяца вперед (шаг 14 дней)
+msk_tz = datetime.timezone(datetime.timedelta(hours=3))
+today_msk = datetime.datetime.now(msk_tz).replace(hour=0, minute=0, second=0, microsecond=0)
+
+parsed_events = {}
+min_ics_dt = None
+got_any_valid = False
+first_valid_ics = None
+
+for days_ahead in [0, 14, 28, 42, 56, 70]:
+    target_date = (today_msk + datetime.timedelta(days=days_ahead)).strftime("%Y-%m-%d")
+    url = f"https://dec.mgutm.ru/api/Rasp?idStudent={STUDENT_ID}&iCal=true&sdate={target_date}"
+    print(f"Запрашиваем расписание от {target_date}...")
+    cal_resp = session.get(url, headers=headers)
+
+    if "BEGIN:VCALENDAR" not in cal_resp.text:
+        print(f"  -> Пропуск {target_date} (нет данных)")
+        continue
+
+    got_any_valid = True
+    if first_valid_ics is None:
+        first_valid_ics = cal_resp.text
+
+    cal = Calendar.from_ical(cal_resp.text)
+    for component in cal.walk():
+        if component.name == "VEVENT":
+            uid = str(component.get("uid"))
+            summary = str(component.get("summary", "")).strip()
+            location = str(component.get("location", "")).strip()
+            description = str(component.get("description", "")).strip()
+
+            dtstart_raw = component.get("dtstart").dt
+            dtend_raw = component.get("dtend").dt if component.get("dtend") else None
+
+            start_obj, start_dt = format_dt(dtstart_raw)
+            if dtend_raw:
+                end_obj, end_dt = format_dt(dtend_raw)
+            else:
+                end_dt = start_dt + datetime.timedelta(hours=1, minutes=30)
+                end_obj = {"dateTime": end_dt.isoformat()}
+
+            if min_ics_dt is None or start_dt < min_ics_dt:
+                min_ics_dt = start_dt
+
+            parsed_events[uid] = {
+                "summary": summary,
+                "location": location,
+                "description": description,
+                "start": start_obj,
+                "end": end_obj,
+                "start_dt": start_dt,
+                "end_dt": end_dt,
+                "colorId": get_color_id(summary),
+            }
+
+if not got_any_valid:
+    print("Ошибка: сервер МГУТУ не вернул ни одного валидного календаря!")
     exit(1)
 
 with open("schedule.ics", "w", encoding="utf-8") as f:
-    f.write(cal_resp.text)
+    f.write(first_valid_ics)
 
-# 3. Парсинг пар из ICS
-cal = Calendar.from_ical(cal_resp.text)
-parsed_events = {}
-min_ics_dt = None
+print(f"Всего распознано уникальных пар (на 2.5 мес вперед): {len(parsed_events)}")
 
-for component in cal.walk():
-    if component.name == "VEVENT":
-        uid = str(component.get("uid"))
-        summary = str(component.get("summary", "")).strip()
-        location = str(component.get("location", "")).strip()
-        description = str(component.get("description", "")).strip()
-
-        dtstart_raw = component.get("dtstart").dt
-        dtend_raw = component.get("dtend").dt if component.get("dtend") else None
-
-        start_obj, start_dt = format_dt(dtstart_raw)
-        if dtend_raw:
-            end_obj, end_dt = format_dt(dtend_raw)
-        else:
-            end_dt = start_dt + datetime.timedelta(hours=1, minutes=30)
-            end_obj = {"dateTime": end_dt.isoformat()}
-
-        if min_ics_dt is None or start_dt < min_ics_dt:
-            min_ics_dt = start_dt
-
-        parsed_events[uid] = {
-            "summary": summary,
-            "location": location,
-            "description": description,
-            "start": start_obj,
-            "end": end_obj,
-            "start_dt": start_dt,
-            "end_dt": end_dt,
-            "colorId": get_color_id(summary),
-        }
-
-print(f"Распознано пар из вуза: {len(parsed_events)}")
-
-# 4. Подключение к Google Calendar API
+# 3. Подключение к Google Calendar API
 creds_dict = json.loads(GOOGLE_CREDS_JSON)
 creds = service_account.Credentials.from_service_account_info(
     creds_dict, scopes=["https://www.googleapis.com/auth/calendar"]
 )
 service = build("calendar", "v3", credentials=creds)
 
-# Определяем границу синхронизации (не трогаем старую историю до текущего периода)
-msk_tz = datetime.timezone(datetime.timedelta(hours=3))
-today_msk = datetime.datetime.now(msk_tz).replace(hour=0, minute=0, second=0, microsecond=0)
 sync_from = min(today_msk, min_ics_dt) if min_ics_dt else today_msk
 
-# Получаем текущие события из Google Календаря начиная с sync_from
 existing_by_uid = {}
 page_token = None
 while True:
@@ -146,7 +155,7 @@ while True:
 
 print(f"Найдено существующих пар в Google Календаре: {len(existing_by_uid)}")
 
-# 5. Синхронизация: Создание и Обновление
+# 4. Синхронизация: Создание и Обновление
 created, updated, deleted = 0, 0, 0
 
 for uid, data in parsed_events.items():
@@ -190,7 +199,7 @@ for uid, data in parsed_events.items():
             service.events().patch(calendarId=CALENDAR_ID, eventId=g_ev["id"], body=body).execute()
             updated += 1
 
-# 6. Удаление отмененных пар
+# 5. Удаление отмененных пар
 for uid, g_ev in existing_by_uid.items():
     if uid not in parsed_events:
         service.events().delete(calendarId=CALENDAR_ID, eventId=g_ev["id"]).execute()
