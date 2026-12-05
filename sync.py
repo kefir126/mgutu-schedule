@@ -7,7 +7,6 @@ from icalendar import Calendar
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
-# Настройки из GitHub Secrets
 LOGIN = os.environ.get("MGUTU_LOGIN")
 PASSWORD = os.environ.get("MGUTU_PASSWORD")
 CALENDAR_ID = os.environ.get("GOOGLE_CALENDAR_ID")
@@ -19,13 +18,13 @@ def get_color_id(summary: str) -> str:
     if re.match(r"^(лек|лекция)\b", s):
         return "2"   # Мятный
     elif re.match(r"^(лаб|лабораторная)\b", s):
-        return "3"   # Настоящий фиолетовый
+        return "3"   # Фиолетовый
     elif re.match(r"^(пр|практ|практика)\b", s):
         return "5"   # Желтый
     elif re.match(r"^(зач|зчо|зч\.?\s*о|зачет|зачёт|диф\.?\s*зач)\b", s):
         return "7"   # Голубой
     elif re.match(r"^(экз|экзамен)\b", s):
-        return "4"   # Коралловый (или "11" для ярко-красного)
+        return "4"   # Коралловый
     return "8"       # Серый
 
 def format_dt(dt_val):
@@ -47,12 +46,12 @@ headers = {
 }
 
 print("Авторизуемся в МГУТУ...")
-res = session.post("https://dec.mgutm.ru/api/tokenauth", json={"username": LOGIN, "password": PASSWORD}, headers=headers)
+res = session.post("https://dec.mgutm.ru/api/tokenauth", json={"username": LOGIN, "password": PASSWORD}, headers=headers, timeout=20)
 resp_json = res.json()
 
 try:
     access_token = resp_json["data"]["data"]["accessToken"]
-except Exception as e:
+except Exception:
     print("Ошибка авторизации в МГУТУ:", resp_json)
     exit(1)
 
@@ -60,20 +59,27 @@ headers["Authorization"] = f"Bearer {access_token}"
 session.cookies.set("accessToken", access_token)
 session.cookies.set("token", access_token)
 
-# 2. Скачивание расписания на 2.5 месяца вперед (шаг 14 дней)
+# 2. Скачивание расписания каждую неделю подряд на 10 недель вперед
 msk_tz = datetime.timezone(datetime.timedelta(hours=3))
 today_msk = datetime.datetime.now(msk_tz).replace(hour=0, minute=0, second=0, microsecond=0)
+this_monday = today_msk - datetime.timedelta(days=today_msk.weekday())
+target_dates = [today_msk] + [this_monday + datetime.timedelta(days=7 * w) for w in range(1, 11)]
 
 parsed_events = {}
 min_ics_dt = None
 got_any_valid = False
 first_valid_ics = None
 
-for days_ahead in [0, 14, 28, 42, 56, 70]:
-    target_date = (today_msk + datetime.timedelta(days=days_ahead)).strftime("%Y-%m-%d")
+for target_dt in target_dates:
+    target_date = target_dt.strftime("%Y-%m-%d")
     url = f"https://dec.mgutm.ru/api/Rasp?idStudent={STUDENT_ID}&iCal=true&sdate={target_date}"
     print(f"Запрашиваем расписание от {target_date}...")
-    cal_resp = session.get(url, headers=headers)
+    try:
+        cal_resp = session.get(url, headers=headers, timeout=20)
+        cal_resp.raise_for_status()
+    except Exception as e:
+        print(f"Ошибка сети при запросе {target_date}: {e}")
+        exit(1)
 
     if "BEGIN:VCALENDAR" not in cal_resp.text:
         print(f"  -> Пропуск {target_date} (нет данных)")
@@ -122,7 +128,7 @@ if not got_any_valid:
 with open("schedule.ics", "w", encoding="utf-8") as f:
     f.write(first_valid_ics)
 
-print(f"Всего распознано уникальных пар (на 2.5 мес вперед): {len(parsed_events)}")
+print(f"Всего распознано уникальных пар (на 10 недель вперед): {len(parsed_events)}")
 
 # 3. Подключение к Google Calendar API
 creds_dict = json.loads(GOOGLE_CREDS_JSON)
